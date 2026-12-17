@@ -1,0 +1,109 @@
+### NavBench / CovReason — LoRA SFT for Gemma-3-12B-IT
+#
+# Run with:
+#   llamafactory-cli train finetune/train_gemma3_lora.yaml
+#
+# dataset_dir points at this repo's generated dataset, so LLaMA-Factory's own
+# data/dataset_info.json is never modified. build_sft_dataset.py writes a
+# complete dataset_info.json into that directory.
+#
+# Gemma has no system role: the gemma3 template folds `system` into the first
+# user turn (format_system: "{{content}}\n\n"). vLLM applies the same folding at
+# inference. Verify once that both produce identical text before trusting eval
+# numbers — a mismatch here is silent train/serve skew.
+
+### model
+model_name_or_path: google/gemma-3-12b-it
+trust_remote_code: true
+
+# REQUIRED here, not an optimization. gemma-3's vocab is 262,208, so the logits
+# tensor costs seq_len x 262208 x 4 bytes once the CE loss upcasts to fp32 --
+# 24.01 GiB at cutoff_len 24576, which is precisely the allocation that OOMed.
+# Liger's fused linear+cross-entropy never materializes it. Routes to
+# apply_liger_kernel_to_gemma3 (model_utils/liger_kernel.py:46).
+enable_liger_kernel: true
+
+### method
+stage: sft
+do_train: true
+finetuning_type: lora
+lora_rank: 32
+lora_alpha: 64
+lora_dropout: 0.05
+lora_target: all
+
+### dataset
+dataset_dir: /mnt/data/LLMReconstructionCFG/data/sft
+dataset: navbench_sft_train
+eval_dataset: navbench_sft_val
+template: gemma3
+# Measured with the real gemma3 tokenizer over 400 sampled records:
+#   p50 6,988 | p75 13,091 | p90 17,408 | p95 22,228 | p99 25,080 | max 26,573
+# Over-length records are NOT dropped -- LLaMA-Factory keeps the target intact
+# and truncates the SOURCE, keeping its head (source_ids[:source_len],
+# supervised.py:79). The head is the system prompt; the tail that gets cut is
+# PENDING COVERAGE and NEXT STEP -- exactly the state the turn's decision
+# depends on. So a truncated record is a corrupted training example, not a
+# slightly shorter one. Prefer dropping long records over truncating them.
+#
+# 16384, paired with the builder's --max-tokens 15000 so NO record is truncated:
+# over-length records are dropped at build time instead.
+#
+# The first attempt used 24576 and OOMed at step 200 with a 23.25 GiB allocation
+# = 23,801 tokens x 262,208 vocab x 4 bytes. So fp32 logits are still being
+# materialised for the longest sequences even with enable_liger_kernel: true
+# (require_logits is False for SFT, so liger's fused CE should be active --
+# it evidently is not covering this path). Bounding sequence length is therefore
+# the reliable control, not the kernel flag.
+cutoff_len: 16384
+max_samples: 1000000
+overwrite_cache: true
+preprocessing_num_workers: 8
+dataloader_num_workers: 4
+
+# PACKING IS DELIBERATELY OFF. It only pays off with flash-attn's varlen kernel,
+# and flash-attn cannot be installed here: the prebuilt wheel targets CUDA 12.6
+# while this torch is cu130, so it falls back to compiling and fails.
+#
+# Without varlen, neat_packing materialises a (1,1,L,L) block-diagonal mask and
+# attention runs over the full packed length. Attention is ~20% of forward FLOPs
+# at the 8,412-token mean; packing to 24,576 triples it (~1.41x total FLOPs)
+# against maybe 10% saved on launch overhead -- a net ~1.27x SLOWDOWN.
+#
+# There is also no padding to reclaim: the collator pads to the longest sequence
+# in the batch (workflow.py:65, pad_to_multiple_of=8) and batch size is 1.
+# packing: true
+# neat_packing: true
+
+### output
+# ABSOLUTE on purpose. run_finetune.sh does `cd "$LF"` before invoking the CLI,
+# so a relative path would write checkpoints into LLaMA-Factory's tree instead
+# of this project's.
+output_dir: /mnt/data/LLMReconstructionCFG/saves/gemma3-12b-navbench-lora
+logging_steps: 10
+# 50, not 200. The first run OOMed AT step 200 -- before the first checkpoint was
+# written -- so 2.5 hours were unrecoverable. At ~45 s/step a crash now costs
+# <40 min, and resume_from_checkpoint can pick up the rest.
+save_steps: 50
+save_total_limit: 3
+plot_loss: true
+overwrite_output_dir: true
+save_only_model: false
+report_to: none
+
+### train
+per_device_train_batch_size: 1
+gradient_accumulation_steps: 8
+learning_rate: 1.0e-4
+num_train_epochs: 1.0
+lr_scheduler_type: cosine
+warmup_ratio: 0.1
+bf16: true
+gradient_checkpointing: true
+ddp_timeout: 180000000
+resume_from_checkpoint: null
+
+### eval
+per_device_eval_batch_size: 1
+eval_strategy: steps
+eval_steps: 200
