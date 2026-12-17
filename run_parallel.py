@@ -39,7 +39,7 @@ from pathlib import Path
 # --- defaults mirror run_main.py; override the common ones on the CLI ---
 DEFAULT_URL = "http://localhost:8001/v1"
 DEFAULT_MODEL = "google/gemma-3-12b-it"
-API_KEY = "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"
+API_KEY = ""
 MAIN = "main.py"
 
 for i in range(0,4):
