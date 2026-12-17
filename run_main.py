@@ -25,8 +25,7 @@ os.environ["OPENAI_API_KEY"] = "not set"
 '''
 os.environ["LLM_BASE_URL"] = "https://api.openai.com/v1"
 os.environ["LLM_MODEL"]    = "gpt-4o-mini"
-os.environ["OPENAI_API_KEY"] = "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"
-'''
+os.environ["OPENAI_API_KEY"] = '''
 
 py_file_path = "main.py"
 json_path = "data/raw/Cli_test_def.json"
