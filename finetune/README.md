@@ -50,7 +50,6 @@ measured yet**; see [Evaluating](#4-evaluate-on-held-out-projects).
 | `validate_new_projects.py` | Read-only schema check for a new project's data files. Exits non-zero on failure. |
 | `build_seed_tasks.py` | Teacher-distillation path, step 1: enumerates (mutant, failing test) tasks and assigns splits |
 | `generate_teacher_traces.py` | Teacher-distillation path, step 2: runs a teacher LLM over the seed tasks and records full traces |
-| `CLAUDE.md` | Longer design notes: split rationale, balancing, data format, known data issues |
 
 There are two dataset pipelines here:
 
